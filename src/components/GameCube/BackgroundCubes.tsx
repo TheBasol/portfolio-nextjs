@@ -2,7 +2,7 @@
 
 import React, { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { Instances, Instance, Sparkles } from "@react-three/drei";
+import { Instances, Instance } from "@react-three/drei";
 import * as THREE from "three";
 import { SECTION_ACCENTS, type CubeSection } from "./CubePreview";
 
@@ -18,8 +18,8 @@ export function BackgroundCubes({ activeSection = null }: { activeSection?: Cube
     // Deterministic pseudo-random layout so SSR/CSR & hot-reloads look balanced
     return Array.from({ length: NODE_COUNT }).map((_, i) => {
       const angle = (i / NODE_COUNT) * Math.PI * 2 + (i % 3) * 0.45;
-      const radius = 3.8 + ((i * 7) % 11) * 0.55;
-      const depth = -3.2 - ((i * 5) % 9) * 0.65;
+      const radius = 3.1 + ((i * 7) % 11) * 0.45;
+      const depth = -2.4 - ((i * 5) % 9) * 0.52;
       return {
         position: [
           Math.cos(angle) * radius * 1.35,
@@ -45,40 +45,26 @@ export function BackgroundCubes({ activeSection = null }: { activeSection?: Cube
     }
   });
 
-  const sparkleColor = activeSection ? SECTION_ACCENTS[activeSection].hex : "#c4b5fd";
-
   return (
-    <>
-      <group ref={groupRef}>
-        <Instances limit={NODE_COUNT} range={NODE_COUNT}>
-          <boxGeometry args={[1, 1, 1]} />
-          <meshBasicMaterial
-            ref={matRef}
-            color={BASE_COLOR}
-            wireframe
-            transparent
-            opacity={0.14}
+    <group ref={groupRef}>
+      <Instances limit={NODE_COUNT} range={NODE_COUNT}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshBasicMaterial
+          ref={matRef}
+          color={BASE_COLOR}
+          wireframe
+          transparent
+          opacity={0.14}
+        />
+        {nodes.map((props, i) => (
+          <Instance
+            key={i}
+            position={props.position}
+            scale={props.scale}
+            rotation={props.rotation}
           />
-          {nodes.map((props, i) => (
-            <Instance
-              key={i}
-              position={props.position}
-              scale={props.scale}
-              rotation={props.rotation}
-            />
-          ))}
-        </Instances>
-      </group>
-
-      <Sparkles
-        count={45}
-        scale={[14, 9, 6]}
-        position={[0, 0, -3]}
-        size={1.2}
-        speed={0.18}
-        opacity={0.35}
-        color={sparkleColor}
-      />
-    </>
+        ))}
+      </Instances>
+    </group>
   );
 }
