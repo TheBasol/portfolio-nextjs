@@ -47,7 +47,7 @@ export function BackgroundCubes({ activeSection = null }: { activeSection?: Cube
 
   return (
     <group ref={groupRef}>
-      <Instances limit={NODE_COUNT} range={NODE_COUNT}>
+      <Instances limit={NODE_COUNT} range={NODE_COUNT} raycast={() => null}>
         <boxGeometry args={[1, 1, 1]} />
         <meshBasicMaterial
           ref={matRef}

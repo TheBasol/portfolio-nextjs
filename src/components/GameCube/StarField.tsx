@@ -140,7 +140,7 @@ export function StarField({ activeSection }: { activeSection: CubeSection | null
   });
 
   return (
-    <points frustumCulled={false} renderOrder={-1}>
+    <points frustumCulled={false} renderOrder={-1} raycast={() => null}>
       <bufferGeometry drawRange={drawRange}>
         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
         <bufferAttribute attach="attributes-aStar" args={[stars, 4]} />

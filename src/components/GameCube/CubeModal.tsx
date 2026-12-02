@@ -1,6 +1,7 @@
 'use client';
 
 import Image from "next/image";
+import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { aboutContent, experience, projects } from "@/data/portfolioContent";
@@ -532,6 +533,23 @@ export const CubeModal = ({ isOpen, section, onClose }: CubeModalProps) => {
                     <span className="cube-ui-mono text-[10px] uppercase tracking-wider text-slate-400">Timezone:</span>
                     <span className="text-white font-medium">CST (UTC-6)</span>
                   </div>
+                </div>
+
+                <div className="mt-2 pt-4 border-t border-white/10 space-y-2.5">
+                  <p className="text-xs font-semibold text-cyan-300">
+                    ¿Buscas página web o chatbot de WhatsApp para tu negocio?
+                  </p>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Explora ejemplos interactivos para dark kitchens y PyMEs, integraciones a POS y paquetes completos.
+                  </p>
+                  <Link
+                    href="/services"
+                    onClick={onClose}
+                    className="inline-flex items-center gap-2 rounded-lg border border-cyan-400/50 bg-cyan-500/15 hover:bg-cyan-500/25 px-3.5 py-2 text-xs font-semibold text-cyan-100 transition-colors"
+                  >
+                    <span>Ver servicios y demo en vivo</span>
+                    <span aria-hidden="true">→</span>
+                  </Link>
                 </div>
               </div>
 

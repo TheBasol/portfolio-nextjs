@@ -4,11 +4,13 @@ import React, { useRef, useState, useEffect, useMemo, useCallback } from "react"
 import dynamic from "next/dynamic";
 import { SceneLoader } from "@/components/GameCube/SceneLoader";
 import { SECTION_ACCENTS, type CubeSection } from "@/components/GameCube/CubePreview";
+import type { DragRotationState } from "@/components/GameCube/GameCubeCube";
 import { CubeModal } from "@/components/GameCube/CubeModal";
-import { NavigationGuide } from "@/components/portfolio/NavigationGuide";
 import {
   type ViewState,
   resolveViewFromInput,
+  resolveViewFromDrag,
+  canDragInDirection,
   isEditableTarget,
   SECTION_LABELS,
 } from "@/lib/navigation";
@@ -22,10 +24,20 @@ const DynamicCanvas = dynamic(
 
 let hasSessionBooted = false;
 
+const QUICK_SECTIONS: readonly CubeSection[] = [
+  "PROJECTS",
+  "ABOUT",
+  "EXPERIENCE",
+  "CONTACT",
+];
+
+const DRAG_ACTIVATE_PX = 8;
+const DRAG_COMMIT_PX = 36;
+const MAX_DRAG_RAD = 0.56;
+
 export default function Home() {
   const [view, setView] = useState<ViewState>("HOME");
   const [targetQuaternion, setTargetQuaternion] = useState(new THREE.Quaternion());
-  const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [bootPhase, setBootPhase] = useState<BootPhase>(() =>
     hasSessionBooted ? "idle" : "loading"
@@ -33,6 +45,13 @@ export default function Home() {
   const cubeRef = useRef<THREE.Group | null>(null);
   const lastFocusedRef = useRef<HTMLElement | null>(null);
   const bootCompleteFired = useRef(false);
+  const dragRotationRef = useRef<DragRotationState>({ x: 0, y: 0, active: false });
+  const dragStartRef = useRef<{ x: number; y: number; pointerId: number; moved: boolean } | null>(
+    null
+  );
+  const lastDragEndRef = useRef(0);
+  const viewRef = useRef<ViewState>(view);
+  viewRef.current = view;
 
   const isBootIdle = bootPhase === "idle";
   const showBootChrome = bootPhase === "falling" || bootPhase === "idle";
@@ -149,26 +168,101 @@ export default function Home() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [closeModal, handleInput, isBootIdle, isModalOpen, openModal, view]);
 
-  const onTouchStart = (e: React.TouchEvent) => {
-    if (!isBootIdle || isModalOpen) return;
-    setTouchStart({ x: e.touches[0].clientX, y: e.touches[0].clientY });
-  };
+  const resetDrag = useCallback(() => {
+    dragStartRef.current = null;
+    dragRotationRef.current.active = false;
+    dragRotationRef.current.x = 0;
+    dragRotationRef.current.y = 0;
+  }, []);
 
-  const onTouchEnd = (e: React.TouchEvent) => {
-    if (!isBootIdle || isModalOpen) return;
-    if (!touchStart) return;
-    const dx = e.changedTouches[0].clientX - touchStart.x;
-    const dy = e.changedTouches[0].clientY - touchStart.y;
-
-    if (Math.abs(dx) < 30 && Math.abs(dy) < 30) return;
-
-    if (Math.abs(dx) > Math.abs(dy)) {
-      handleInput(dx > 0 ? "arrowright" : "arrowleft");
-    } else {
-      handleInput(dy > 0 ? "arrowdown" : "arrowup");
+  useEffect(() => {
+    if (!isBootIdle || isModalOpen) {
+      resetDrag();
+      return;
     }
-    setTouchStart(null);
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start || e.pointerId !== start.pointerId) return;
+
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (!start.moved && dist < DRAG_ACTIVATE_PX) return;
+      start.moved = true;
+
+      const currentView = viewRef.current;
+      const validDir = canDragInDirection(currentView, dx, dy);
+      const resistance = validDir ? 1 : 0.25;
+      const isHorizontal = Math.abs(dx) >= Math.abs(dy);
+
+      const rawY = THREE.MathUtils.clamp((dx / 170) * MAX_DRAG_RAD, -MAX_DRAG_RAD, MAX_DRAG_RAD);
+      const rawX = THREE.MathUtils.clamp((dy / 170) * MAX_DRAG_RAD, -MAX_DRAG_RAD, MAX_DRAG_RAD);
+
+      dragRotationRef.current.active = true;
+      dragRotationRef.current.y = rawY * resistance * (isHorizontal ? 1 : 0.22);
+      dragRotationRef.current.x = rawX * resistance * (isHorizontal ? 0.22 : 1);
+    };
+
+    const handlePointerEnd = (e: PointerEvent) => {
+      const start = dragStartRef.current;
+      if (!start || e.pointerId !== start.pointerId) return;
+
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      const moved = start.moved;
+
+      resetDrag();
+
+      if (moved) {
+        lastDragEndRef.current = performance.now();
+        if (Math.abs(dx) >= DRAG_COMMIT_PX || Math.abs(dy) >= DRAG_COMMIT_PX) {
+          setView((prev) => resolveViewFromDrag(prev, dx, dy));
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("pointercancel", handlePointerEnd);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerEnd);
+      window.removeEventListener("pointercancel", handlePointerEnd);
+    };
+  }, [isBootIdle, isModalOpen, resetDrag]);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!isBootIdle || isModalOpen) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, textarea, select, [data-no-drag]")) {
+      return;
+    }
+
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerId: e.pointerId,
+      moved: false,
+    };
   };
+
+  const handleBackdropClick = useCallback(() => {
+    if (!isBootIdle || isModalOpen) return;
+    if (performance.now() - lastDragEndRef.current < 220) return;
+    setView((prev) => (prev === "HOME" ? prev : "HOME"));
+  }, [isBootIdle, isModalOpen]);
+
+  const handleSelectQuickSection = useCallback(
+    (section: CubeSection) => {
+      if (!isBootIdle || isModalOpen) return;
+      setView((prev) => (prev === section ? "HOME" : section));
+    },
+    [isBootIdle, isModalOpen]
+  );
 
   useEffect(() => {
     setTargetQuaternion(viewRotations[view]);
@@ -184,15 +278,13 @@ export default function Home() {
     !isBootIdle
       ? "Boot sequence in progress."
       : view === "HOME"
-        ? "Home screen. Select a section using arrows, WASD, swipe, or section buttons."
-        : `${SECTION_LABELS[view]} selected. Press Enter to open. Press opposite direction or center to return home.`;
+        ? "Home screen. Drag the cube, click a face label, or use the section bar or keyboard arrows."
+        : `${SECTION_LABELS[view]} selected. Press Enter to open, or click outside, press Escape, or choose another section.`;
 
   return (
     <main
-      className="portfolio-shell relative w-full min-h-dvh h-dvh bg-[#05050d] overflow-hidden touch-none overscroll-none"
-      onTouchStart={onTouchStart}
-      onTouchMove={() => {}}
-      onTouchEnd={onTouchEnd}
+      className="portfolio-shell relative w-full min-h-dvh h-dvh bg-[#05050d] overflow-hidden touch-none overscroll-none select-none"
+      onPointerDown={onPointerDown}
     >
       <SceneLoader
         bootPhase={bootPhase}
@@ -255,10 +347,12 @@ export default function Home() {
           if (!isBootIdle || isModalOpen) return;
           setView(s);
         }}
+        onBackdropClick={handleBackdropClick}
         view={view}
         isModalOpen={isModalOpen}
         bootPhase={bootPhase}
         onBootComplete={onBootComplete}
+        dragRotationRef={dragRotationRef}
       />
 
       <CubeModal
@@ -292,65 +386,87 @@ export default function Home() {
             </span>
           </div>
 
-          {/* Center: GameCube BIOS Status & Section Controls */}
-          <div className="flex flex-col items-center gap-1.5 pointer-events-auto lg:col-start-2">
-            <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full border border-purple-500/35 bg-purple-950/40 backdrop-blur-md shadow-[0_0_20px_rgba(139,92,246,0.2)]">
-              <span className="portfolio-hud-functional cube-ui-mono text-[11px] sm:text-xs tracking-[0.18em] uppercase text-center">
-                {view === "HOME" ? (
-                  "Select Section"
-                ) : (
-                  <>
-                    Slot:{" "}
-                    <span style={{ color: SECTION_ACCENTS[view].hex }} className="font-bold">
-                      {SECTION_LABELS[view]}
-                    </span>
-                  </>
-                )}
-              </span>
-              <span className="text-purple-300/70 text-xs cube-ui-mono" aria-hidden="true">
-                {view === "HOME" ? "▲ ▼ ◀ ▶" : "↵ ENTER"}
-              </span>
-              {view !== "HOME" && (
-                <button
-                  type="button"
-                  onClick={() => setView("HOME")}
-                  className="ml-1 px-2 py-0.5 rounded border border-white/15 bg-white/5 hover:bg-white/15 cube-ui-mono text-[10px] uppercase tracking-wider text-slate-200 transition-colors cursor-pointer"
-                >
-                  B / Back
-                </button>
-              )}
-            </div>
+          {/* Center: Compact 4-Section Bar & Contextual Hint */}
+          <div className="flex flex-col items-center gap-2 pointer-events-auto lg:col-start-2">
+            {view === "HOME" ? (
+              <p className="cube-ui-mono text-[10px] sm:text-[11px] uppercase tracking-[0.2em] text-purple-200/70">
+                Drag cube or tap a face
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setView("HOME")}
+                tabIndex={isBootIdle ? 0 : -1}
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-white/15 bg-purple-950/50 hover:bg-purple-900/60 hover:border-purple-300/40 backdrop-blur-md cube-ui-mono text-[10px] sm:text-[11px] uppercase tracking-[0.18em] text-slate-200 transition-colors cursor-pointer"
+              >
+                <span aria-hidden="true">←</span>
+                <span>Back to cube</span>
+                <span className="hidden sm:inline text-purple-300/60">· Esc</span>
+              </button>
+            )}
+
+            <nav
+              aria-label="Portfolio sections"
+              className="inline-flex max-w-full flex-wrap items-center justify-center gap-0.5 sm:gap-1 rounded-full border border-purple-500/30 bg-[#090716]/75 p-1 backdrop-blur-md shadow-[0_8px_28px_rgba(0,0,0,0.45)]"
+            >
+              {QUICK_SECTIONS.map((section) => {
+                const isSelected = view === section;
+                const accent = SECTION_ACCENTS[section];
+                return (
+                  <button
+                    key={section}
+                    type="button"
+                    onClick={() => handleSelectQuickSection(section)}
+                    disabled={!isBootIdle}
+                    tabIndex={isBootIdle ? 0 : -1}
+                    aria-current={isSelected ? "page" : undefined}
+                    style={
+                      isSelected
+                        ? {
+                            borderColor: `rgba(${accent.rgb}, 0.65)`,
+                            backgroundColor: `rgba(${accent.rgb}, 0.16)`,
+                            color: "#ffffff",
+                            boxShadow: `0 0 16px rgba(${accent.rgb}, 0.25)`,
+                          }
+                        : undefined
+                    }
+                    className="inline-flex items-center gap-1 sm:gap-1.5 rounded-full border border-transparent px-2 py-1.5 sm:px-3.5 sm:py-1.5 cube-ui-mono text-[10px] sm:text-[11px] uppercase tracking-[0.06em] sm:tracking-[0.15em] text-slate-300 hover:text-white hover:bg-white/[0.06] transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full transition-opacity"
+                      style={{
+                        backgroundColor: accent.hex,
+                        opacity: isSelected ? 1 : 0.45,
+                        boxShadow: isSelected ? `0 0 8px ${accent.hex}` : "none",
+                      }}
+                      aria-hidden="true"
+                    />
+                    {SECTION_LABELS[section]}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          {/* Right: Memory Card (Notes) */}
-          <div className="flex justify-center lg:justify-end items-end gap-4 lg:pr-[calc(3rem+4.5rem)] pointer-events-auto mt-1 lg:mt-0">
+          {/* Right: Slot A (Services) */}
+          <div className="flex justify-center lg:justify-end items-end pointer-events-auto">
             <div className="portfolio-hud-meta text-center lg:text-right">
               <Link
-                href="/notes"
-                className="group inline-flex items-center gap-2.5 px-3.5 py-1.5 sm:px-4 sm:py-2 bg-purple-500/12 hover:bg-purple-500/28 border border-purple-400/35 hover:border-cyan-400/65 rounded-lg backdrop-blur-md transition-all shadow-[0_0_18px_rgba(168,85,247,0.22)] hover:shadow-[0_0_28px_rgba(34,211,238,0.35)]"
+                href="/services"
+                className="group inline-flex items-center gap-2 px-3 py-1.5 sm:px-3.5 sm:py-2 bg-cyan-500/14 hover:bg-cyan-500/28 border border-cyan-400/50 hover:border-cyan-300 rounded-lg backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-200 shadow-[0_0_18px_rgba(34,211,238,0.25)] hover:shadow-[0_0_28px_rgba(34,211,238,0.45)]"
                 tabIndex={isBootIdle ? 0 : -1}
               >
-                <div className="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee] animate-pulse" />
-                <span className="cube-ui-mono text-[10px] sm:text-xs text-white group-hover:text-cyan-100 uppercase tracking-[0.18em]">
-                  Memory Card (Notes)
+                <div className="w-2 h-2 bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                <span className="cube-ui-mono text-[10px] sm:text-xs text-white group-hover:text-cyan-100 uppercase tracking-[0.16em]">
+                  Services · Chatbots
                 </span>
               </Link>
               <div className="hidden lg:block cube-ui-mono text-[9px] text-purple-300/50 uppercase tracking-[0.22em] mt-1.5">
-                SLOT A // DISC: PORTFOLIO_V2
+                SLOT A // SERVICES
               </div>
             </div>
           </div>
         </div>
-      </div>
-
-      {/* D-Pad */}
-      <div
-        className={`absolute bottom-[var(--portfolio-safe-bottom)] right-3 sm:right-6 lg:right-10 z-20 transition-opacity duration-1000
-          ${showBootChrome ? "opacity-100" : "opacity-0"} ${
-            isBootIdle ? "pointer-events-auto" : "pointer-events-none"
-          }`}
-      >
-        <NavigationGuide currentView={view} onNavigate={handleInput} />
       </div>
 
       {/* Decorative GameCube BIOS corners */}

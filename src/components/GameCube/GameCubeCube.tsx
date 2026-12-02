@@ -1,11 +1,17 @@
 "use client";
 
 import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Text, RoundedBox, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { CubePreview, SECTION_ACCENTS, type CubeSection } from "./CubePreview";
 import { isBootPreFall, type BootPhase } from "@/lib/boot";
+
+export interface DragRotationState {
+  x: number;
+  y: number;
+  active: boolean;
+}
 
 interface GameCubeCubeProps {
   targetQuaternion: THREE.Quaternion;
@@ -15,6 +21,7 @@ interface GameCubeCubeProps {
   onSelectSection?: (section: CubeSection) => void;
   bootPhase?: BootPhase;
   onBootComplete?: () => void;
+  dragRotationRef?: React.RefObject<DragRotationState>;
 }
 
 // Keep the HTML screen nearly flush with the physical 1.7-unit face.
@@ -47,17 +54,36 @@ function DirectionArrow({
   rotationZ = 0,
   color,
   scale = 1,
+  hovered = false,
+  phaseOffset = 0,
 }: {
   position: [number, number, number];
   rotationZ?: number;
   color: string;
   scale?: number;
+  hovered?: boolean;
+  phaseOffset?: number;
 }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const matRef = useRef<THREE.MeshBasicMaterial>(null);
+
+  useFrame((state) => {
+    if (!groupRef.current || !matRef.current) return;
+    if (hovered) {
+      groupRef.current.scale.setScalar(scale);
+      matRef.current.opacity = 1;
+      return;
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(state.clock.elapsedTime * 2.4 + phaseOffset);
+    groupRef.current.scale.setScalar(scale * (0.94 + pulse * 0.14));
+    matRef.current.opacity = 0.65 + pulse * 0.35;
+  });
+
   return (
-    <group position={position} rotation={[0, 0, rotationZ]} scale={scale}>
+    <group ref={groupRef} position={position} rotation={[0, 0, rotationZ]} scale={scale}>
       <mesh rotation={[0, 0, Math.PI / 2]}>
         <circleGeometry args={[0.055, 3]} />
-        <meshBasicMaterial color={color} transparent opacity={0.95} />
+        <meshBasicMaterial ref={matRef} color={color} transparent opacity={0.95} />
       </mesh>
     </group>
   );
@@ -69,6 +95,7 @@ interface BiosFaceLabelProps {
   position: [number, number, number];
   arrowPosition: [number, number, number];
   arrowRotation: number;
+  pulseOffset?: number;
   vertical?: boolean;
   fontSize?: number;
   hitArgs: [number, number];
@@ -86,6 +113,7 @@ function BiosFaceLabel({
   position,
   arrowPosition,
   arrowRotation,
+  pulseOffset = 0,
   vertical = false,
   fontSize = 0.145,
   hitArgs,
@@ -101,7 +129,7 @@ function BiosFaceLabel({
       <mesh
         position={position}
         onClick={(e) => {
-          if (!interactive) return;
+          if (!interactive || e.delta > 8) return;
           e.stopPropagation();
           onSelect?.(section);
         }}
@@ -140,6 +168,8 @@ function BiosFaceLabel({
           rotationZ={arrowRotation}
           color={hovered ? accent : "#c084fc"}
           scale={hovered ? 1.25 : 1}
+          hovered={hovered}
+          phaseOffset={pulseOffset}
         />
       )}
     </group>
@@ -215,9 +245,11 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
       onSelectSection,
       bootPhase = "idle",
       onBootComplete,
+      dragRotationRef,
     },
     ref
   ) => {
+    const gl = useThree((state) => state.gl);
     const meshRef = useRef<THREE.Group>(null);
     const outerMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
     const innerMatRef = useRef<THREE.MeshStandardMaterial>(null);
@@ -231,11 +263,14 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
     const faceReadyRef = useRef(false);
     const _faceNormal = useRef(new THREE.Vector3());
     const swayRef = useRef({ x: 0, y: 0 });
+    const dragSmoothRef = useRef({ x: 0, y: 0 });
 
     const reducedMotionRef = useRef(false);
     const idleTimeRef = useRef(0);
     const _tempEuler = useRef(new THREE.Euler());
     const _tempQuat = useRef(new THREE.Quaternion());
+    const _dragEuler = useRef(new THREE.Euler());
+    const _dragQuat = useRef(new THREE.Quaternion());
     const _finalQuat = useRef(new THREE.Quaternion());
     const _spinDelta = useRef(new THREE.Quaternion());
     const _spinEuler = useRef(new THREE.Euler());
@@ -256,15 +291,18 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
 
 
     useEffect(() => {
-      if (!activeSection && hoveredSection && interactionEnabled) {
-        document.body.style.cursor = "pointer";
+      const dom = gl.domElement;
+      if (!interactionEnabled) {
+        dom.style.cursor = "";
+      } else if (!activeSection && hoveredSection) {
+        dom.style.cursor = "pointer";
       } else {
-        document.body.style.cursor = "";
+        dom.style.cursor = "grab";
       }
       return () => {
-        document.body.style.cursor = "";
+        dom.style.cursor = "";
       };
-    }, [activeSection, hoveredSection, interactionEnabled]);
+    }, [gl, activeSection, hoveredSection, interactionEnabled]);
 
     useEffect(() => {
       if (activeSection) setHoveredSection(null);
@@ -435,13 +473,26 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
       idleTimeRef.current += dt;
       const time = idleTimeRef.current;
 
+      const drag = dragRotationRef?.current;
+      const isDragging = Boolean(drag?.active && interactionEnabled);
+      if (interactionEnabled) {
+        const desiredCursor = isDragging
+          ? "grabbing"
+          : !activeSection && hoveredSection
+            ? "pointer"
+            : "grab";
+        if (gl.domElement.style.cursor !== desiredCursor) {
+          gl.domElement.style.cursor = desiredCursor;
+        }
+      }
+
       const isHome = !activeSection;
-      const pointerActive = interactionEnabled && !reduced;
+      const pointerActive = interactionEnabled && !reduced && !isDragging;
       const px = pointerActive ? _state.pointer.x : 0;
       const py = pointerActive ? _state.pointer.y : 0;
       const pointerMag = Math.min(1, Math.hypot(px, py));
-      // Idle wobble steps aside while the cursor is driving, so the lean stays readable.
-      const wobbleScale = 1 - pointerMag * 0.8;
+      // Idle wobble steps aside while the cursor or drag is driving, so the lean stays readable.
+      const wobbleScale = isDragging ? 0 : 1 - pointerMag * 0.8;
 
       const restTiltX = 0;
       const restTiltY = 0;
@@ -463,6 +514,15 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
       const floatY = reduced ? 0 : Math.sin(time * 0.65) * 0.14;
       meshRef.current.position.set(sway.x, floatY + sway.y, 0);
 
+      const dragTargetX = isDragging ? drag!.x : 0;
+      const dragTargetY = isDragging ? drag!.y : 0;
+      const dragK = 1 - Math.exp((isDragging ? -22 : -12) * dt);
+      dragSmoothRef.current.x += (dragTargetX - dragSmoothRef.current.x) * dragK;
+      dragSmoothRef.current.y += (dragTargetY - dragSmoothRef.current.y) * dragK;
+
+      _dragEuler.current.set(dragSmoothRef.current.x, dragSmoothRef.current.y, 0);
+      _dragQuat.current.setFromEuler(_dragEuler.current);
+
       _tempEuler.current.set(
         restTiltX + mouseTiltX + wobbleX,
         restTiltY + mouseTiltY + wobbleY,
@@ -470,10 +530,11 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
       );
       _tempQuat.current.setFromEuler(_tempEuler.current);
 
-      _finalQuat.current.copy(targetQuaternion).multiply(_tempQuat.current);
-      // Big face turns keep the slower ease. Once settled, the cursor lean catches up smoothly.
+      _finalQuat.current.copy(_dragQuat.current).multiply(targetQuaternion).multiply(_tempQuat.current);
+      // While dragging, stick tightly to pointer; big face turns keep the slower ease.
       const turn = meshRef.current.quaternion.angleTo(_finalQuat.current);
-      const follow = 1 - Math.exp((turn > 0.35 ? -6.5 : -9) * dt);
+      const followRate = isDragging ? -20 : turn > 0.35 ? -6.5 : -9;
+      const follow = 1 - Math.exp(followRate * dt);
       meshRef.current.quaternion.slerp(_finalQuat.current, follow);
 
       if (outerMatRef.current) {
@@ -594,6 +655,7 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
             position={[0, 0.64, 0]}
             arrowPosition={[0, 0.81, 0]}
             arrowRotation={0}
+            pulseOffset={0}
             hitArgs={[1.05, 0.32]}
             accent={sectionColors.PROJECTS}
             hovered={hoveredSection === "PROJECTS"}
@@ -609,6 +671,7 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
             position={[0, -0.64, 0]}
             arrowPosition={[0, -0.81, 0]}
             arrowRotation={Math.PI}
+            pulseOffset={Math.PI * 0.5}
             hitArgs={[1.05, 0.32]}
             accent={sectionColors.ABOUT}
             hovered={hoveredSection === "ABOUT"}
@@ -624,6 +687,7 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
             position={[-0.64, 0, 0]}
             arrowPosition={[-0.81, 0, 0]}
             arrowRotation={Math.PI / 2}
+            pulseOffset={Math.PI}
             vertical
             fontSize={0.135}
             hitArgs={[0.32, 1.1]}
@@ -641,6 +705,7 @@ export const GameCubeCube = React.forwardRef<THREE.Group, GameCubeCubeProps>(
             position={[0.64, 0, 0]}
             arrowPosition={[0.81, 0, 0]}
             arrowRotation={-Math.PI / 2}
+            pulseOffset={Math.PI * 1.5}
             vertical
             fontSize={0.135}
             hitArgs={[0.32, 1.1]}

@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Environment, ContactShadows } from "@react-three/drei";
 import { EffectComposer, Bloom } from "@react-three/postprocessing";
-import { GameCubeCube } from "@/components/GameCube/GameCubeCube";
+import { GameCubeCube, type DragRotationState } from "@/components/GameCube/GameCubeCube";
 import { BackgroundCubes } from "@/components/GameCube/BackgroundCubes";
 import { StarField } from "@/components/GameCube/StarField";
 import { SECTION_ACCENTS, type CubeSection } from "@/components/GameCube/CubePreview";
@@ -94,6 +94,7 @@ function ResponsiveScene({
   view,
   bootPhase,
   onBootComplete,
+  dragRotationRef,
 }: {
   targetQuaternion: THREE.Quaternion;
   interactionEnabled: boolean;
@@ -104,6 +105,7 @@ function ResponsiveScene({
   view: ViewState;
   bootPhase: BootPhase;
   onBootComplete: () => void;
+  dragRotationRef?: React.RefObject<DragRotationState>;
 }) {
   const { size } = useThree();
   const { scale, y } = useMemo(
@@ -122,6 +124,7 @@ function ResponsiveScene({
         onSelectSection={onSelectSection}
         bootPhase={bootPhase}
         onBootComplete={onBootComplete}
+        dragRotationRef={dragRotationRef}
       />
       <BackgroundCubes activeSection={activeSection} />
     </SmoothedScene>
@@ -135,10 +138,12 @@ interface PortfolioCanvasProps {
   activeSection: CubeSection | null;
   onOpen: () => void;
   onSelectSection?: (section: CubeSection) => void;
+  onBackdropClick?: () => void;
   view: ViewState;
   isModalOpen: boolean;
   bootPhase: BootPhase;
   onBootComplete: () => void;
+  dragRotationRef?: React.RefObject<DragRotationState>;
 }
 
 export default function PortfolioCanvas({
@@ -148,10 +153,12 @@ export default function PortfolioCanvas({
   activeSection,
   onOpen,
   onSelectSection,
+  onBackdropClick,
   view,
   isModalOpen,
   bootPhase,
   onBootComplete,
+  dragRotationRef,
 }: PortfolioCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number } | null>(null);
@@ -233,6 +240,11 @@ export default function PortfolioCanvas({
           resize={isMobile ? MOBILE_CANVAS_RESIZE : undefined}
           gl={{ alpha: false, antialias: false, powerPreference: "high-performance" }}
           style={{ ...canvasSize, pointerEvents: isModalOpen ? "none" : "auto" }}
+          onPointerMissed={() => {
+            if (interactionEnabled) {
+              onBackdropClick?.();
+            }
+          }}
           onCreated={({ gl }) => {
             // Keep clears opaque for both direct rendering and desktop bloom.
             gl.setClearColor("#05050a", 1);
@@ -267,6 +279,7 @@ export default function PortfolioCanvas({
               view={view}
               bootPhase={bootPhase}
               onBootComplete={onBootComplete}
+              dragRotationRef={dragRotationRef}
             />
 
             <StarField activeSection={activeSection} />
